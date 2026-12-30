@@ -1,0 +1,98 @@
+# Settings for the dashboard. Change numbers here, then stop and start the app.
+
+server:
+  port: 8000
+
+refresh:               # how often each source is asked for new data
+  yahoo_seconds: 120
+  fred_minutes: 60
+  bundesbank_minutes: 360
+  mof_minutes: 360
+  boe_minutes: 720
+  cftc_minutes: 360
+  calendar_minutes: 60
+  headlines_minutes: 5
+  snapshot_minutes: 15   # how often today's score is saved
+
+scoring:
+  real_yield_bp: 5       # 5-day change beyond this scores +1 / -1
+  us2y_bp: 5
+  dxy_pct: 0.5
+  surprise_expires_days: 5
+  cot_crowded_percentile: 90
+  cot_light_percentile: 70
+  gld_weak_pct: -3.0     # GLD 20-day change below this scores -1
+  buy_total: 3
+  sell_total: -3
+  wait_minutes: 120      # show WAIT this long before a high-impact US event
+
+regime:
+  adx_days: 14
+  trending_above: 25
+  ranging_below: 20
+  range_days: 20
+
+correlation:
+  windows: [20, 60]
+  flip_min: 0.10         # ignore sign changes of correlations weaker than this
+
+manual_warn_days: 7
+
+# A value turns grey (STALE) when it is older than these limits.
+staleness:
+  # Live quotes: minutes of OPEN market that may pass with no new price.
+  quote_default_minutes: 45
+  quote_minutes:
+    "GC=F": 75
+    "CL=F": 75
+    "HG=F": 75
+    "SI=F": 75
+    "DX-Y.NYB": 75
+    "INR=X": 600       # Yahoo updates the rupee mostly in Indian hours
+    "^MOVE": 180
+  # Daily series: business days that may be missing before today.
+  business_days:
+    fred_daily: 3
+    bundesbank: 3
+    mof: 4
+    boe: 4
+  # Slower series: calendar days since the date the figure refers to.
+  calendar_days:
+    DFEDTARU: 5
+    DFEDTARL: 5
+    ICSA: 15
+    CPIAUCSL: 80
+    PPIFIS: 80
+    PAYEMS: 75
+    UNRATE: 75
+    PCEPILFE: 100
+    cot: 12
+  # If a source has not been fetched successfully for this long, mark it stale.
+  fetch_hours:
+    yahoo: 0.5
+    fred: 4
+    bundesbank: 26
+    mof: 26
+    boe: 40
+    cftc: 30
+    calendar: 6
+    headlines: 1
+
+# Days with no market data (edit each year).
+holidays:
+  us: [2026-01-01, 2026-01-19, 2026-02-16, 2026-04-03, 2026-05-25, 2026-06-19, 2026-07-03, 2026-09-07, 2026-10-12, 2026-11-11, 2026-11-26, 2026-12-25,
+       2027-01-01, 2027-01-18, 2027-02-15, 2027-03-26, 2027-05-31, 2027-06-18, 2027-07-05, 2027-09-06, 2027-10-11, 2027-11-11, 2027-11-25, 2027-12-24]
+  de: [2026-01-01, 2026-04-03, 2026-04-06, 2026-05-01, 2026-12-24, 2026-12-25, 2026-12-31,
+       2027-01-01, 2027-03-26, 2027-03-29, 2027-12-24, 2027-12-31]
+  uk: [2026-01-01, 2026-04-03, 2026-04-06, 2026-05-04, 2026-05-25, 2026-08-31, 2026-12-25, 2026-12-28,
+       2027-01-01, 2027-03-26, 2027-03-29, 2027-05-03, 2027-05-31, 2027-08-30, 2027-12-27, 2027-12-28]
+  jp: [2026-01-01, 2026-01-02, 2026-05-04, 2026-05-05, 2026-05-06, 2026-12-31,
+       2027-01-01, 2027-05-03, 2027-05-04, 2027-05-05, 2027-12-31]
+
+headlines:
+  feeds:
+    - {name: Federal Reserve, url: "https://www.federalreserve.gov/feeds/press_all.xml"}
+    - {name: ECB, url: "https://www.ecb.europa.eu/rss/press.html"}
+    - {name: Bank of Japan, url: "https://www.boj.or.jp/en/rss/whatsnew.xml"}
+    - {name: investingLive, url: "https://investinglive.com/feed/"}
+  keywords: [Fed, FOMC, rate, inflation, CPI, PCE, payrolls, yields, dollar, gold, central bank, tariff, war, sanctions, oil]
