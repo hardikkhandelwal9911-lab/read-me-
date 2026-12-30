@@ -12,7 +12,8 @@ def change(points: list, sessions: int, mode: str = "pct") -> float | None:
         return None
     (old_day, old), (new_day, new) = points[-sessions - 1], points[-1]
     # Refuse to compare across a hole in the data (for example the app was off).
-    if (new_day - old_day).days > math.ceil(sessions * 7 / 5) + 4:
+    # (weekends, plus a little room for holidays).
+    if (new_day - old_day).days > math.ceil(sessions * 7 / 5) + 4 + sessions // 5:
         return None
     if mode == "bp":
         return round((new - old) * 100, 4)

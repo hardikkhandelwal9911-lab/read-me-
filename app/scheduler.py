@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from app.config import redact
-from app.fetchers import fred, yahoo
+from app.fetchers import boe, bundesbank, fred, mof, yahoo
 from app.timeutil import parse, utcnow
 
 log = logging.getLogger("scheduler")
@@ -17,6 +17,9 @@ def intervals(config: dict) -> dict[str, tuple]:
     return {
         "yahoo": (yahoo.fetch, timedelta(seconds=r["yahoo_seconds"])),
         "fred": (fred.fetch, minutes("fred_minutes")),
+        "bundesbank": (bundesbank.fetch, minutes("bundesbank_minutes")),
+        "mof": (mof.fetch, minutes("mof_minutes")),
+        "boe": (boe.fetch, minutes("boe_minutes")),
     }
 
 

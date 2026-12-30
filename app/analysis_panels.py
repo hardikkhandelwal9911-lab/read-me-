@@ -202,3 +202,47 @@ def snapshot(get, db, config: dict, verdict: dict, now: datetime) -> None:
         return
     db.save_score(today, verdict["total"], verdict["bias"], verdict["incomplete"], gold.value,
                   [{"name": f["name"], "score": f["score"]} for f in verdict["factors"]])
+
+
+# label, US series, foreign series, foreign source, explanation
+SPREADS = [
+    ("US - Germany 2-year", "DGS2", "DE2Y", "bundesbank", "Short rates: what the Fed is expected to do against the ECB."),
+    ("US - Germany 10-year", "DGS10", "DE10Y", "bundesbank", "Long rates: US against German government bonds."),
+    ("US - Japan 10-year", "DGS10", "JP10Y", "mof", "A wide gap tends to weaken the yen against the dollar."),
+    ("US - UK 2-year", "DGS2", "UK2Y", "boe", "Short rates: Fed expectations against the Bank of England."),
+]
+FOREIGN_NAMES = {"bundesbank": "Bundesbank (fitted curve)", "mof": "Japan MOF", "boe": "Bank of England (fitted curve)"}
+
+
+def spreads(get) -> list:
+    out = []
+    for label, us_id, other_id, source, tip in SPREADS:
+        us, other = get(us_id, "fred"), get(other_id, source)
+        points = analytics.spread(us.points, other.points)
+        item = {"label": label, "source": f"FRED minus {FOREIGN_NAMES[source]}",
+                "tip": tip + " Widening in the US favour usually supports the dollar, which tends to weigh on gold. "
+                             "The two countries measure yields slightly differently, so watch the change more than the level.",
+                "available": bool(points), "value": "unavailable", "us": us.value, "foreign": other.value,
+                "us_date": us.data_time, "foreign_date": other.data_time, "data_time": None,
+                "fetched_at": min(filter(None, [us.fetched_at, other.fetched_at]), default=None),
+                "stale": us.stale or other.stale, "changes": [], "meaning": "unavailable", "effect": 0, "spark": []}
+        if points:
+            item["value"] = f"{points[-1][1]:+.2f} points"
+            item["data_time"] = points[-1][0].isoformat()
+            item["spark"] = [v for _, v in points[-30:]]
+            for sessions in (1, 5, 20):
+                move = analytics.change(points, sessions, "bp")
+                direction = sign(None if move is None else round(move))
+                item["changes"].append({"label": f"{sessions}d", "direction": direction, "effect": -direction,
+                                        "text": "unavailable" if move is None else f"{move:+.0f} bp"})
+            move = analytics.change(points, 20, "bp")
+            if move is None:
+                item["meaning"] = "Not enough shared dates to judge the trend."
+            elif abs(move) < 5:
+                item["meaning"] = "Little changed over 20 days: no clear push on the dollar."
+            elif move > 0:
+                item["meaning"], item["effect"] = "US advantage is growing: usually supports the dollar (weighs on gold).", -1
+            else:
+                item["meaning"], item["effect"] = "US advantage is shrinking: usually softens the dollar (helps gold).", 1
+        out.append(item)
+    return out

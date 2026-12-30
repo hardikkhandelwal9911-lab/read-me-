@@ -126,10 +126,24 @@ function regimeSection(r) {
       el("div", { class: "meta" }, `Yahoo gold futures · data ${dataTime(r.data_time)} · fetched ${r.fetched_at ? timeIST(r.fetched_at) : "-"}`)));
 }
 
+function spreadSection(list) {
+  return section("Yield spreads", "US government bond yield minus the other country's yield.",
+    el("div", { class: "grid" }, list.map((s) => el("article", { class: "card" + (s.stale ? " stale" : "") },
+      el("h3", {}, s.label, tip(s.tip), s.stale && badge("STALE")),
+      el("div", { class: "value" }, s.value),
+      el("div", { class: "changes" }, s.changes.map((c) => el("span", { class: tone(c.effect) },
+        `${c.label} ${c.text === "unavailable" ? "" : arrow(c.direction) + " "}${c.text}`))),
+      el("div", { class: "meaning " + tone(s.effect) }, s.meaning),
+      sparkline(s.spark),
+      el("div", { class: "meta" }, `${s.source} · matched date ${dataTime(s.data_time)} · latest US ${dataTime(s.us_date)}, ` +
+        `other ${dataTime(s.foreign_date)} · fetched ${s.fetched_at ? timeIST(s.fetched_at) : "-"}`)))));
+}
+
 // Screen sections, top to bottom. Each returns a node or nothing.
 const SECTIONS = {
   verdict: (d) => verdictSection(d.verdict),
   changed: (d) => changedSection(d.changed),
+  spreads: (d) => spreadSection(d.spreads),
   correlations: (d) => correlationSection(d.correlations),
   regime: (d) => regimeSection(d.regime),
   drivers: (d) => cards("Core drivers", "The four things that most often move gold.", d.drivers),

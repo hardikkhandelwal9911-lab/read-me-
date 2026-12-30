@@ -181,6 +181,7 @@ def build(db, config: dict, now: datetime) -> dict:
                    "calendar_note": analysis_panels.calendar_problem(db, config, now)},
         "verdict": verdict,
         "changed": analysis_panels.what_changed(get, db, verdict, now),
+        "spreads": analysis_panels.spreads(get),
         "correlations": analysis_panels.correlations(get, config),
         "regime": analysis_panels.regime(get, config, verdict),
         "drivers": drivers(get),
