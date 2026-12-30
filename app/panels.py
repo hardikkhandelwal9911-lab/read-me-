@@ -1,7 +1,7 @@
 """Builds everything the screen shows from what is in the database."""
 from datetime import datetime
 
-from app import analysis_panels, analytics
+from app import analysis_panels, analytics, manual
 from app.metrics import Series, card, format_change, sign
 from app.timeutil import iso, session
 
@@ -171,6 +171,12 @@ def health(db) -> list:
             for name, s in sorted(db.statuses().items())]
 
 
+def flows(get) -> list:
+    gld = card("GLD", "GLD fund price", "Price of the largest gold fund. A weak 20 days suggests money is leaving gold.",
+               get("GLD", "yahoo"), effect=1, horizons=(5, 20), source_name=SOURCE_NAMES["yahoo"])
+    return [gld]
+
+
 def build(db, config: dict, now: datetime) -> dict:
     get = load_all(db, config, now)
     verdict = analysis_panels.verdict_panel(get, db, config, now)
@@ -182,6 +188,12 @@ def build(db, config: dict, now: datetime) -> dict:
         "verdict": verdict,
         "changed": analysis_panels.what_changed(get, db, verdict, now),
         "spreads": analysis_panels.spreads(get),
+        "positioning": analysis_panels.positioning(get, config),
+        "flows": flows(get),
+        "calendar": analysis_panels.calendar_events(db, config, now),
+        "headlines": {"items": db.headlines(40),
+                      "fetched_at": (db.statuses().get("headlines") or {}).get("last_success")},
+        "manual": manual.panel(db, config, now),
         "correlations": analysis_panels.correlations(get, config),
         "regime": analysis_panels.regime(get, config, verdict),
         "drivers": drivers(get),

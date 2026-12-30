@@ -246,3 +246,41 @@ def spreads(get) -> list:
                 item["meaning"], item["effect"] = "US advantage is shrinking: usually softens the dollar (helps gold).", 1
         out.append(item)
     return out
+
+
+# CFTC code, name, effect on gold when speculators add to the position
+COT_MARKETS = [("088691", "Gold", 0), ("098662", "US dollar index", -1), ("099741", "Euro", 1), ("097741", "Japanese yen", 1)]
+
+
+def positioning(get, config: dict) -> list:
+    rules, out = config["scoring"], []
+    for code, name, effect in COT_MARKETS:
+        series = get(f"COT:{code}", "cftc")
+        item = {"label": name, "available": bool(series.points), "net": None, "change": None, "percentile": None,
+                "effect": 0, "crowding": "", "report_date": series.data_time, "fetched_at": series.fetched_at,
+                "stale": series.stale,
+                "tip": "Speculators' long contracts minus short contracts in this futures market (weekly, CFTC). "
+                       "The percentile compares it with the last 52 weeks: 100 is the most bullish."}
+        if series.points:
+            values = [v for _, v in series.points]
+            item["net"], item["percentile"] = values[-1], analytics.percentile(values)
+            move = None
+            if len(values) > 1 and (series.points[-1][0] - series.points[-2][0]).days <= 14:
+                move = values[-1] - values[-2]
+            item["change"], item["effect"] = move, sign(move) * effect
+            if item["percentile"] is not None:
+                item["percentile"] = round(item["percentile"])
+                if code == "088691":
+                    if item["percentile"] > rules["cot_crowded_percentile"]:
+                        item["crowding"], item["effect"] = "Very crowded long: a risk for gold.", -1
+                    elif item["percentile"] < rules["cot_light_percentile"]:
+                        item["crowding"] = "Not crowded."
+                    else:
+                        item["crowding"] = "Fairly crowded."
+        out.append(item)
+    return out
+
+
+def calendar_events(db, config: dict, now: datetime) -> dict:
+    return {"events": db.calendar(now - timedelta(hours=24)), "problem": calendar_problem(db, config, now),
+            "fetched_at": (db.statuses().get("calendar") or {}).get("last_success")}

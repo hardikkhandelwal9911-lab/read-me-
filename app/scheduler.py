@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from app.config import redact
-from app.fetchers import boe, bundesbank, fred, mof, yahoo
+from app.fetchers import boe, bundesbank, calendar, cftc, fred, mof, rss, yahoo
 from app.timeutil import parse, utcnow
 
 log = logging.getLogger("scheduler")
@@ -20,16 +20,19 @@ def intervals(config: dict) -> dict[str, tuple]:
         "bundesbank": (bundesbank.fetch, minutes("bundesbank_minutes")),
         "mof": (mof.fetch, minutes("mof_minutes")),
         "boe": (boe.fetch, minutes("boe_minutes")),
+        "cftc": (cftc.fetch, minutes("cftc_minutes")),
+        "calendar": (calendar.fetch, minutes("calendar_minutes")),
+        "headlines": (rss.fetch, minutes("headlines_minutes")),
     }
 
 
-def is_due(status: dict | None, every: timedelta, now: datetime) -> bool:
+def is_due(status: dict | None, every: timedelta, now: datetime, floor: timedelta = timedelta(0)) -> bool:
     """After a failure, retry sooner, waiting longer after each new failure."""
     if not status:
         return True
     wait = every
     if status["failures"]:
-        wait = min(every, timedelta(minutes=2) * 2 ** min(status["failures"] - 1, 6))
+        wait = max(floor, min(every, timedelta(minutes=2) * 2 ** min(status["failures"] - 1, 6)))
     return now - parse(status["last_attempt"]) >= wait - timedelta(seconds=5)
 
 
@@ -45,7 +48,8 @@ def run_source(db, config: dict, name: str, fetcher) -> None:
 
 def tick(db, config: dict, name: str) -> None:
     fetcher, every = intervals(config)[name]
-    if is_due(db.statuses().get(name), every, utcnow()):
+    floor = timedelta(minutes=15) if name == "calendar" else timedelta(0)
+    if is_due(db.statuses().get(name), every, utcnow(), floor):
         run_source(db, config, name, fetcher)
 
 

@@ -139,11 +139,91 @@ function spreadSection(list) {
         `other ${dataTime(s.foreign_date)} · fetched ${s.fetched_at ? timeIST(s.fetched_at) : "-"}`)))));
 }
 
+const number = (n) => (n === null ? "unavailable" : Math.round(n).toLocaleString("en-US"));
+
+function positioningSection(d) {
+  const manualValue = (key) => d.manual.find((m) => m.key === key);
+  const extra = ["gld_tonnes", "cb_gold_buying"].map(manualValue).map((m) => el("article", { class: "card" + (m.old ? " stale" : "") },
+    el("h3", {}, m.label, tip(m.tip), m.old && badge("OLD")),
+    el("div", { class: "value" }, m.value ?? "not entered"),
+    el("div", { class: "meta" }, m.as_of ? `Typed by you · dated ${dateOnly(m.as_of)} · saved ${timeIST(m.entered_at)}` : "Use the manual inputs box.")));
+  const cot = d.positioning.map((p) => el("article", { class: "card" + (p.stale ? " stale" : "") },
+    el("h3", {}, p.label + " futures", tip(p.tip), p.stale && badge("STALE")),
+    el("div", { class: "value" }, p.available ? "Net " + number(p.net) : "unavailable"),
+    el("div", { class: "changes" },
+      el("span", { class: tone(p.effect) }, p.change === null ? "week unavailable" : `week ${arrow(Math.sign(p.change))} ${p.change > 0 ? "+" : ""}${number(p.change)}`),
+      el("span", {}, p.percentile === null ? "percentile unavailable" : `52-week percentile ${p.percentile}`)),
+    el("div", { class: "meaning " + tone(p.effect) }, p.crowding || meaning(p.effect)),
+    el("div", { class: "meta" }, `CFTC · report date ${dataTime(p.report_date)} · fetched ${p.fetched_at ? timeIST(p.fetched_at) : "-"}`)));
+  return section("Positioning and flows", "Who is already betting which way. A crowded bet can reverse sharply.",
+    el("div", { class: "grid" }, cot, d.flows.map(metricCard), extra));
+}
+
+function calendarSection(c) {
+  const rows = c.events.map((e) => [timeIST(e.time_utc), e.country,
+    el("span", { class: e.impact === "High" ? "bad" : "" }, e.impact === "High" ? "● High" : "○ Medium"),
+    e.title, e.actual || "not in feed", e.forecast || "-", e.previous || "-"]);
+  return section("Calendar (this week, India time)", "Scheduled releases. Surprises against the forecast move markets. The free feed has no actual results.",
+    c.problem && el("div", { class: "warning" }, `The ${c.problem}. Check another calendar.`),
+    rows.length ? table(["When (IST)", "Currency", "Impact", "Event", "Actual", "Forecast", "Previous"], rows)
+      : el("p", {}, "No upcoming events listed."),
+    el("div", { class: "meta" }, `ForexFactory export · fetched ${c.fetched_at ? timeIST(c.fetched_at) : "never"}`));
+}
+
+function headlineSection(h) {
+  return section("Headlines", "From central bank and forex news feeds. Tags mark important words.",
+    el("div", { class: "card" }, el("ul", { class: "plain" }, h.items.map((i) => el("li", {},
+      el("a", { href: i.link, target: "_blank", rel: "noopener noreferrer" }, i.title), " ",
+      i.tags.map((t) => [badge(t), " "]),
+      el("div", { class: "meta" }, `${i.source} · published ${timeIST(i.published)} IST · fetched ${timeIST(i.fetched_at)}`)))),
+      !h.items.length && el("p", {}, "No headlines yet.")),
+    el("div", { class: "meta" }, `Last refreshed ${h.fetched_at ? timeIST(h.fetched_at) : "never"}`));
+}
+
+function manualSection(fields) {
+  const inputs = fields.map((f) => {
+    const control = Array.isArray(f.kind)
+      ? el("select", { name: f.key }, el("option", { value: "" }, "— no change —"), f.kind.map((k) => el("option", { value: k }, k)))
+      : f.key === "weekly_note" ? el("textarea", { name: f.key, rows: 3, maxlength: 2000 })
+      : el("input", { name: f.key, type: f.kind === "text" ? "text" : "number", step: "any", min: 0, maxlength: 2000 });
+    return el("label", { class: f.key === "weekly_note" ? "wide" : "" }, el("span", {}, f.label, " ", tip(f.tip)), control,
+      el("span", { class: f.old ? "bad" : "" }, f.value === null ? "Not entered yet."
+        : `Saved: ${f.value} (dated ${dateOnly(f.as_of)})${f.old ? " — OLD, please update" : ""}`));
+  });
+  const message = el("span", { role: "status" });
+  const form = el("form", { id: "manual-form" }, inputs,
+    el("label", {}, "Date these figures refer to (blank = today)", el("input", { type: "date", name: "as_of" })),
+    el("div", { class: "wide" }, el("button", { type: "submit" }, "Save"), " ", message));
+  form.addEventListener("input", () => { form.dataset.dirty = "1"; });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(form));
+    const as_of = values.as_of || null;
+    delete values.as_of;
+    const response = await fetch("/api/manual", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ values, as_of }) });
+    const result = await response.json();
+    if (!response.ok) { message.textContent = result.detail || "Could not save."; message.className = "bad"; return; }
+    delete form.dataset.dirty;
+    form.reset();
+    document.activeElement.blur();
+    await refresh();
+  });
+  const old = fields.filter((f) => f.old).map((f) => f.label);
+  return section("Manual inputs (update weekly)", "Figures with no reliable free source. Leave a box empty to keep the saved value.",
+    old.length > 0 && el("div", { class: "warning" }, "Out of date: " + old.join(", ")),
+    el("div", { class: "card" }, form));
+}
+
 // Screen sections, top to bottom. Each returns a node or nothing.
 const SECTIONS = {
   verdict: (d) => verdictSection(d.verdict),
   changed: (d) => changedSection(d.changed),
   spreads: (d) => spreadSection(d.spreads),
+  positioning: (d) => positioningSection(d),
+  calendar: (d) => calendarSection(d.calendar),
+  headlines: (d) => headlineSection(d.headlines),
+  manual: (d) => manualSection(d.manual),
   correlations: (d) => correlationSection(d.correlations),
   regime: (d) => regimeSection(d.regime),
   drivers: (d) => cards("Core drivers", "The four things that most often move gold.", d.drivers),
