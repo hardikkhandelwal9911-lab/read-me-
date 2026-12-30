@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -28,10 +29,11 @@ def main() -> None:
     try:
         import uvicorn
 
-        from app import scheduler
+        from app import panels, scheduler
         from app.api import create_app
         from app.config import ENV_FILE, db_path, load_config, setup_logging
         from app.db import Database
+        from app.timeutil import utcnow
     except ImportError as error:
         sys.exit(f"A package is missing ({error.name}). Follow 'Setup' in README.md.")
 
@@ -56,7 +58,9 @@ def main() -> None:
         return
 
     port = args.port or config["server"]["port"]
-    jobs = scheduler.start(db, config)
+    snapshot = (lambda: panels.save_snapshot(db, config, utcnow()),
+                timedelta(minutes=config["refresh"]["snapshot_minutes"]))
+    jobs = scheduler.start(db, config, extra_jobs={"snapshot": snapshot})
     print(f"\n  Dashboard running at  http://127.0.0.1:{port}\n  Press Ctrl+C to stop.\n")
     try:
         uvicorn.run(create_app(db, config), host="127.0.0.1", port=port, log_level="warning")

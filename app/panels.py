@@ -1,7 +1,7 @@
 """Builds everything the screen shows from what is in the database."""
 from datetime import datetime
 
-from app import analytics
+from app import analysis_panels, analytics
 from app.metrics import Series, card, format_change, sign
 from app.timeutil import iso, session
 
@@ -173,12 +173,25 @@ def health(db) -> list:
 
 def build(db, config: dict, now: datetime) -> dict:
     get = load_all(db, config, now)
+    verdict = analysis_panels.verdict_panel(get, db, config, now)
     return {
         "generated_at": iso(now),
-        "status": {"session": session(now), "health": health(db)},
+        "status": {"session": session(now), "health": health(db),
+                   "next_event": analysis_panels.next_event(db, now),
+                   "calendar_note": analysis_panels.calendar_problem(db, config, now)},
+        "verdict": verdict,
+        "changed": analysis_panels.what_changed(get, db, verdict, now),
+        "correlations": analysis_panels.correlations(get, config),
+        "regime": analysis_panels.regime(get, config, verdict),
         "drivers": drivers(get),
         "cross": cross_asset(get),
         "stress": stress(get),
         "early": early_signals(get),
         "lagging": lagging(get),
     }
+
+
+def save_snapshot(db, config: dict, now: datetime) -> None:
+    get = load_all(db, config, now)
+    verdict = analysis_panels.verdict_panel(get, db, config, now)
+    analysis_panels.snapshot(get, db, config, verdict, now)

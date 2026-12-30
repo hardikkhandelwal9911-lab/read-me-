@@ -74,8 +74,64 @@ function table(headings, rows) {
     el("tbody", {}, rows.map((cells) => el("tr", {}, cells.map((c) => el("td", {}, c)))))));
 }
 
+const score = (value) => (value === null ? "no data" : value > 0 ? "+" + value : String(value));
+
+function verdictSection(v) {
+  const head = el("div", { class: "verdict-head" },
+    v.wait && el("span", { class: "wait" }, "WAIT"),
+    el("span", { class: "bias " + tone(v.bias === "Buy bias" ? 1 : v.bias === "Sell bias" ? -1 : 0) + (v.wait ? " covered" : "") },
+      `${v.bias === "Buy bias" ? "▲ " : v.bias === "Sell bias" ? "▼ " : "■ "}${v.bias}`),
+    el("span", {}, `Score ${score(v.total)} (range -5 to +5)`),
+    v.incomplete && badge("INCOMPLETE", true),
+    tip("Five factors, each +1, 0 or -1 for gold. +3 or more is Buy bias, -3 or less is Sell bias, otherwise Stand aside."));
+  return el("section", {}, el("h2", {}, "Verdict"), el("div", { class: "card" },
+    head,
+    v.wait && el("div", { class: "warning" }, `High-impact US event within 2 hours: ${v.event.title} at ${timeIST(v.event.time)} IST.`),
+    v.incomplete && el("div", { class: "note" }, "Missing fresh data for: " + v.missing.join(", ") + ". Missing factors count as nothing."),
+    v.calendar_problem && el("div", { class: "note" }, `Cannot check for upcoming events: ${v.calendar_problem}.`),
+    table(["Factor", "Points", "Reason"], v.factors.map((f) => [f.name,
+      el("span", { class: tone(f.score || 0) }, `${f.score === null ? "" : arrow(f.score) + " "}${score(f.score)}`), f.reason])),
+    el("h3", {}, "What would change the verdict"),
+    el("ul", { class: "plain" }, v.flips.map((line) => el("li", {}, line))),
+    el("div", { class: "warning" }, "This score is an untested heuristic. It is analysis only, not advice or a trade signal.")));
+}
+
+function changedSection(c) {
+  return section("What changed since yesterday", "Latest reading against the one before, only for moves bigger than usual.",
+    el("div", { class: "card" }, c.note && el("p", {}, c.note),
+      el("ul", { class: "plain" }, c.lines.map((l) => el("li", { class: tone(l.effect) }, `${l.effect > 0 ? "▲ " : l.effect < 0 ? "▼ " : "■ "}${l.text}`)))));
+}
+
+function correlationSection(list) {
+  return section("Correlations", "Whether gold is still moving against the dollar and real yields as it normally does.",
+    el("div", { class: "grid" }, list.map((c) => el("article", { class: "card" + (c.stale ? " stale" : "") },
+      el("h3", {}, c.label, tip(c.tip), c.stale && badge("STALE")),
+      c.values.map((v) => el("div", { class: "value" }, v.value === null ? "unavailable" : v.value.toFixed(2),
+        el("span", { class: "note" }, ` ${v.window}-day`))),
+      c.flip && el("div", { class: "warning" }, "Sign flip: the short and long correlations disagree. The usual link is unreliable right now."),
+      el("div", { class: "meta" }, c.source + " · completed days only")))));
+}
+
+function regimeSection(r) {
+  const b = r.break;
+  return section("Trend or range", "ADX measures how strong a trend is, not its direction. Above 25 is trending, below 20 is ranging.",
+    el("div", { class: "card" + (r.stale ? " stale" : "") },
+      el("div", { class: "value" }, r.state, r.stale && badge("STALE")),
+      el("div", {}, `14-day ADX: ${r.adx ?? "unavailable"}`, tip("Average Directional Index on completed daily gold futures bars.")),
+      b && el("div", {}, b.direction
+        ? `The last daily close (${b.close.toFixed(1)}) broke ${b.direction === "up" ? "▲ above" : "▼ below"} its ${r.range_days}-day range.`
+        : `No ${r.range_days}-day range break on the last close (${b.close.toFixed(1)}).`, tip("A break is a daily close beyond the highest high or lowest low of the days before it.")),
+      b && el("div", {}, `Next break: a daily close above ${b.next_high.toFixed(1)} or below ${b.next_low.toFixed(1)}.`),
+      r.warnings.map((w) => el("div", { class: "warning" }, w)),
+      el("div", { class: "meta" }, `Yahoo gold futures · data ${dataTime(r.data_time)} · fetched ${r.fetched_at ? timeIST(r.fetched_at) : "-"}`)));
+}
+
 // Screen sections, top to bottom. Each returns a node or nothing.
 const SECTIONS = {
+  verdict: (d) => verdictSection(d.verdict),
+  changed: (d) => changedSection(d.changed),
+  correlations: (d) => correlationSection(d.correlations),
+  regime: (d) => regimeSection(d.regime),
   drivers: (d) => cards("Core drivers", "The four things that most often move gold.", d.drivers),
   cross: (d) => cards("Gold and other markets", "What else is moving.", d.cross),
   stress: (d) => cards("Stress", "Fear gauges, each against its 20-day average.", d.stress),
