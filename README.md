@@ -145,7 +145,7 @@ Known limits:
 | `app/manual.py` | Your typed inputs |
 | `app/api.py` | The local web server |
 | `static/` | The screen (HTML, style, script, Chart.js) |
-| `tests/` | Automatic checks: `python -m pytest` |
+| `tests/` | Automatic checks. Windows: `.venv\Scripts\python -m pytest`. Mac: `.venv/bin/python -m pytest` |
 
 ## 8. Common problems
 
