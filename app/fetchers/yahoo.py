@@ -2,6 +2,7 @@
 import math
 import time
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import yfinance as yf
 
@@ -13,6 +14,10 @@ TICKERS = {
     "EURUSD=X": "fx", "JPY=X": "fx", "GBPUSD=X": "fx", "CNH=X": "fx", "INR=X": "fx",
     "^VIX": "us_cash", "^MOVE": "us_cash", "^GVZ": "us_cash", "^GSPC": "us_cash", "GLD": "us_cash",
 }
+
+# Yahoo gives little or no history for these, so the app records one price a day itself.
+OWN_RECORD = {"CNH=X"}
+LONDON = ZoneInfo("Europe/London")
 
 
 def clean_rows(frame) -> list[tuple]:
@@ -32,13 +37,15 @@ def fetch_one(db, symbol: str) -> None:
     ticker = yf.Ticker(symbol)
     frame = ticker.history(period=period, interval="1d", auto_adjust=False, timeout=20)
     rows = clean_rows(frame) if not frame.empty else []
-    if not rows:
+    if not rows and symbol not in OWN_RECORD:
         raise FetchError("no price history returned")
     meta = ticker.history_metadata or {}
     price, stamp = meta.get("regularMarketPrice"), meta.get("regularMarketTime")
     if price is None or stamp is None:
         raise FetchError("no quote time returned")
     when = stamp if isinstance(stamp, datetime) else datetime.fromtimestamp(int(stamp), UTC)
+    if not rows:  # build our own daily record from the live price
+        rows = [(when.astimezone(LONDON).date(), float(price), None, None)]
     db.save_observations(symbol, rows, "Yahoo")
     db.save_quote(symbol, float(price), when, "Yahoo")
 

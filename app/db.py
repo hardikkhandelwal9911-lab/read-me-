@@ -67,8 +67,12 @@ class Database:
     # ---- live quotes --------------------------------------------------
     def save_quote(self, series: str, price: float, data_time: datetime, source: str) -> None:
         with self.connect() as conn:
-            conn.execute("INSERT OR REPLACE INTO quotes VALUES(?,?,?,?,?)",
-                         (series, price, iso(data_time), iso(utcnow()), source))
+            # Yahoo sometimes answers with an older copy; never let it replace a newer price.
+            conn.execute(
+                "INSERT INTO quotes VALUES(?,?,?,?,?) ON CONFLICT(series) DO UPDATE SET "
+                "price=CASE WHEN excluded.data_time>=data_time THEN excluded.price ELSE price END, "
+                "data_time=MAX(data_time, excluded.data_time), fetched_at=excluded.fetched_at, source=excluded.source",
+                (series, price, iso(data_time), iso(utcnow()), source))
 
     def quote(self, series: str) -> dict | None:
         with self.connect() as conn:

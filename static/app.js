@@ -1,0 +1,172 @@
+"use strict";
+// Text from outside sources is only ever set with textContent, never as HTML.
+
+const $ = (selector) => document.querySelector(selector);
+let data = null;
+
+function el(tag, attributes = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attributes)) {
+    if (value !== null && value !== undefined && value !== false) node.setAttribute(key, value);
+  }
+  for (const child of children.flat()) {
+    if (child !== null && child !== undefined && child !== false) node.append(child);
+  }
+  return node;
+}
+
+const IST = "Asia/Kolkata";
+const fmt = (options) => new Intl.DateTimeFormat("en-GB", { timeZone: IST, ...options });
+const timeIST = (iso) => fmt({ day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+const dateOnly = (text) => fmt({ day: "numeric", month: "short", year: "numeric" }).format(new Date(text + "T12:00:00Z"));
+function dataTime(text) {
+  if (!text) return "-";
+  if (text.includes("T")) return timeIST(text) + " IST";
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? dateOnly(text) : text;
+}
+
+const tip = (text) => el("button", { type: "button", class: "tip", "data-tip": text, "aria-label": "Explain: " + text }, "ⓘ");
+const tone = (effect) => (effect > 0 ? "good" : effect < 0 ? "bad" : "flat");
+const arrow = (direction) => (direction > 0 ? "▲" : direction < 0 ? "▼" : "■");
+const meaning = (effect) => (effect > 0 ? "helps gold" : effect < 0 ? "hurts gold" : "no clear effect on gold");
+const goldMove = (direction) => (direction > 0 ? "gold is up" : direction < 0 ? "gold is down" : "gold is flat");
+const badge = (text, warn) => el("span", { class: warn ? "badge warn" : "badge" }, text);
+
+function sparkline(values) {
+  if (!values || values.length < 2) return null;
+  const ns = "http://www.w3.org/2000/svg";
+  const low = Math.min(...values), range = Math.max(...values) - low || 1;
+  const points = values.map((v, i) => `${(i / (values.length - 1)) * 100},${31 - ((v - low) / range) * 28}`);
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 100 34");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("class", "spark");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `Last ${values.length} readings, from ${values[0]} to ${values[values.length - 1]}`);
+  const line = document.createElementNS(ns, "polyline");
+  line.setAttribute("points", points.join(" "));
+  svg.append(line);
+  return svg;
+}
+
+function metricCard(m) {
+  const main = m.changes[1] || m.changes[0];
+  return el("article", { class: "card" + (m.stale ? " stale" : "") },
+    el("h3", {}, m.label, tip(m.tip), m.stale && badge("STALE")),
+    el("div", { class: "value" }, m.value),
+    el("div", { class: "changes" }, m.changes.map((c) =>
+      el("span", { class: tone(c.effect) }, `${c.label} ${c.text === "unavailable" ? "" : arrow(c.direction) + " "}${c.text}`))),
+    main && main.text !== "unavailable" && el("div", { class: "meaning " + tone(main.effect) }, `${main.label}: ${m.id === "GC=F" ? goldMove(main.direction) : meaning(main.effect)}`),
+    sparkline(m.spark),
+    el("div", { class: "meta" }, `${m.source || "-"} · data ${dataTime(m.data_time)} · fetched ${m.fetched_at ? timeIST(m.fetched_at) : "-"}`),
+    m.stale && el("div", { class: "note" }, "Stale: " + m.stale),
+    m.note && el("div", { class: "note" }, m.note));
+}
+
+function section(title, explanation, ...content) {
+  return el("section", {}, el("h2", {}, title, explanation && tip(explanation)), ...content);
+}
+const cards = (title, explanation, list) => list && section(title, explanation, el("div", { class: "grid" }, list.map(metricCard)));
+
+function table(headings, rows) {
+  return el("div", { class: "table-wrap" }, el("table", {},
+    el("thead", {}, el("tr", {}, headings.map((h) => el("th", {}, h)))),
+    el("tbody", {}, rows.map((cells) => el("tr", {}, cells.map((c) => el("td", {}, c)))))));
+}
+
+// Screen sections, top to bottom. Each returns a node or nothing.
+const SECTIONS = {
+  drivers: (d) => cards("Core drivers", "The four things that most often move gold.", d.drivers),
+  cross: (d) => cards("Gold and other markets", "What else is moving.", d.cross),
+  stress: (d) => cards("Stress", "Fear gauges, each against its 20-day average.", d.stress),
+  early: (d) => cards("Early signals", "Data that tends to turn first.", d.early),
+  lagging: (d) => cards("Lagging confirmation", "Data that confirms what already happened.", d.lagging),
+};
+const ORDER = ["verdict", "changed", "drivers", "spreads", "cross", "stress", "early", "lagging",
+  "positioning", "correlations", "regime", "calendar", "headlines", "manual", "history"];
+
+function renderHealth(list) {
+  const failed = list.filter((s) => !s.ok).length;
+  $("#health-button").textContent = list.length ? `${list.length - failed} of ${list.length} sources OK` : "starting…";
+  $("#health-button").className = failed ? "bad" : "good";
+  $("#health-details").replaceChildren(...list.map((s) => el("p", { class: s.ok ? "" : "bad" },
+    `${s.ok ? "✓" : "✗"} ${s.source} — last success ${s.last_success ? timeIST(s.last_success) + " IST" : "never"}${s.error ? " — " + s.error : ""}`)));
+}
+
+function tick() {
+  $("#clock").textContent = fmt({ hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date()) + " IST";
+  const event = data && data.status.next_event;
+  if (!data) return;
+  if (!event) { $("#countdown").textContent = data.status.calendar_note || "none listed"; return; }
+  const seconds = Math.max(0, Math.floor((new Date(event.time) - Date.now()) / 1000));
+  const d = Math.floor(seconds / 86400), h = Math.floor(seconds / 3600) % 24, m = Math.floor(seconds / 60) % 60;
+  $("#countdown").textContent = `${event.country} ${event.title} in ${d ? d + "d " : ""}${h}h ${m}m`;
+}
+
+function render() {
+  // Keep a half-typed manual entry from being wiped by the refresh.
+  const form = document.querySelector("#manual-form");
+  const typing = form && (form.contains(document.activeElement) || form.dataset.dirty);
+  $("#session").textContent = data.status.session;
+  renderHealth(data.status.health);
+  const nodes = ORDER.map((name) => {
+    if (name === "manual" && typing) return form.closest("section");
+    return SECTIONS[name] ? SECTIONS[name](data) : null;
+  }).filter(Boolean);
+  const scroll = window.scrollY;
+  $("#screen").replaceChildren(...nodes);
+  window.scrollTo(0, scroll);
+  if (window.afterRender) window.afterRender(data);
+  tick();
+}
+
+async function refresh() {
+  try {
+    const response = await fetch("/api/dashboard", { cache: "no-store" });
+    if (!response.ok) throw new Error(response.status);
+    data = await response.json();
+    $("#offline").hidden = true;
+    render();
+  } catch (error) {
+    console.error(error);
+    $("#offline").hidden = false;
+  }
+}
+
+function showTip(button) {
+  const box = $("#tooltip");
+  box.textContent = button.dataset.tip;
+  box.hidden = false;
+  const r = button.getBoundingClientRect();
+  box.style.left = Math.max(8, Math.min(r.left, window.innerWidth - box.offsetWidth - 8)) + window.scrollX + "px";
+  box.style.top = r.bottom + window.scrollY + 6 + "px";
+}
+for (const type of ["mouseover", "focusin", "click"]) {
+  document.addEventListener(type, (e) => {
+    const button = e.target.closest(".tip");
+    if (button) showTip(button);
+    else if (type === "click") $("#tooltip").hidden = true;
+  });
+}
+for (const type of ["mouseout", "focusout"]) {
+  document.addEventListener(type, (e) => { if (e.target.closest(".tip")) $("#tooltip").hidden = true; });
+}
+
+function setTheme(name) {
+  if (name) document.documentElement.dataset.theme = name;
+}
+$("#theme").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme
+    ? document.documentElement.dataset.theme === "dark"
+    : matchMedia("(prefers-color-scheme: dark)").matches;
+  const next = dark ? "light" : "dark";
+  setTheme(next);
+  try { localStorage.setItem("theme", next); } catch (e) { /* private window */ }
+  if (data) render();
+});
+$("#health-button").addEventListener("click", () => { $("#health-details").hidden = !$("#health-details").hidden; });
+
+try { setTheme(localStorage.getItem("theme")); } catch (e) { /* private window */ }
+setInterval(tick, 1000);
+setInterval(refresh, 60000);
+addEventListener("load", refresh);

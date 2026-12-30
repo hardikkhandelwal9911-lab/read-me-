@@ -90,3 +90,30 @@ def test_failed_source_backs_off(db, config):
     every = timedelta(hours=1)
     assert not scheduler.is_due(status, every, now)
     assert scheduler.is_due(status, every, now + timedelta(minutes=3))
+
+
+def test_older_quote_never_replaces_a_newer_one(db):
+    newer = datetime(2026, 1, 7, 15, 0, tzinfo=UTC)
+    db.save_quote("X", 2.0, newer, "t")
+    db.save_quote("X", 1.0, newer - timedelta(hours=1), "t")
+    assert db.quote("X")["price"] == 2.0
+    db.save_quote("X", 3.0, newer + timedelta(minutes=1), "t")
+    assert db.quote("X")["price"] == 3.0
+
+
+class FakeTicker:
+    history_metadata = {"regularMarketPrice": 6.66, "regularMarketTime": 1798641855}
+
+    def __init__(self, symbol):
+        pass
+
+    def history(self, **kwargs):
+        return pd.DataFrame()
+
+
+def test_empty_history_is_recorded_only_for_the_own_record_pair(db, monkeypatch):
+    monkeypatch.setattr(yahoo.yf, "Ticker", FakeTicker)
+    yahoo.fetch_one(db, "CNH=X")
+    assert len(db.observations("CNH=X")) == 1 and db.quote("CNH=X")["price"] == 6.66
+    with pytest.raises(base.FetchError):
+        yahoo.fetch_one(db, "GC=F")

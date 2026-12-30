@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gold Macro Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/vendor/chart.umd.min.js"></script>
+</head>
+<body>
+  <header id="statusbar">
+    <div class="status-item"><span class="status-label">India time</span><strong id="clock">--:--:--</strong></div>
+    <div class="status-item"><span class="status-label">Session</span><strong id="session">-</strong></div>
+    <div class="status-item"><span class="status-label">Next high-impact event</span><strong id="countdown">-</strong></div>
+    <div class="status-item"><span class="status-label">Data health</span><button id="health-button" type="button">-</button></div>
+    <button id="theme" type="button" aria-label="Switch light or dark mode">◐</button>
+    <div id="health-details" hidden></div>
+  </header>
+  <p id="offline" hidden>Cannot reach the app. Is <code>python run.py</code> still running?</p>
+  <main id="screen"></main>
+  <div id="tooltip" role="tooltip" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
