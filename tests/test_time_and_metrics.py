@@ -66,7 +66,7 @@ def test_monthly_lookback_needs_the_exact_month():
 def test_empty_database_shows_unavailable_everywhere(db, config):
     screen = panels.build(db, config, at(2026, 12, 30, 12))
     for key in ("drivers", "cross", "stress", "early", "lagging"):
-        assert screen[key] and all(c["value"] == "unavailable" and not c["available"] for c in screen[key])
+        assert screen[key] and all(c["value"] in ("unavailable", "not entered") and not c["available"] for c in screen[key])
 
 
 def test_old_fetch_is_marked_stale(db, config):

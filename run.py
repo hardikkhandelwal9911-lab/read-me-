@@ -23,9 +23,9 @@ def use_project_environment() -> None:
 
 
 def main() -> None:
+    use_project_environment()
     if sys.version_info < (3, 11):
         sys.exit("Python 3.11 or newer is needed. See README.md.")
-    use_project_environment()
     try:
         import uvicorn
 

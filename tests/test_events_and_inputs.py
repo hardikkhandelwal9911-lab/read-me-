@@ -93,3 +93,31 @@ def test_crowded_gold_position_is_flagged(db, config):
     get = panels.load_all(db, config, datetime.now(UTC))
     gold = analysis_panels.positioning(get, config)[0]
     assert gold["percentile"] == 100 and gold["effect"] == -1 and gold["change"] == 1
+
+
+def test_history_saves_one_row_per_day_and_never_back_fills(db, config):
+    assert panels.build(db, config, NOW)["history"] == []
+    panels.save_snapshot(db, config, NOW)
+    assert db.score_history() == []  # no gold price, so nothing is recorded
+    db.save_score(date(2026, 12, 29), 1, "Stand aside", True, 3550.0, [{"name": "Dollar index", "score": 1}])
+    db.save_score(date(2026, 12, 29), -1, "Stand aside", True, 3555.0, [{"name": "Dollar index", "score": -1}])
+    assert [(r["day"], r["total"]) for r in panels.build(db, config, NOW)["history"]] == [("2026-12-29", -1)]
+
+
+def test_typed_figures_and_fed_range_have_their_own_cards(db, config):
+    db.add_manual("pmi_new_orders", "49.5", date(2026, 12, 30))
+    db.add_manual("fed_hold", "80", date(2026, 12, 30))
+    db.save_observations("DFEDTARU", [(date(2026, 12, 30), 4.25)], "FRED")
+    db.save_observations("DFEDTARL", [(date(2026, 12, 30), 4.00)], "FRED")
+    screen = panels.build(db, config, NOW)
+    early = {c["id"]: c for c in screen["early"]}
+    top = {c["id"]: c for c in screen["drivers"]}
+    assert early["pmi"]["value"] == "New orders 49.5"
+    assert top["fed-range"]["value"] == "4.00 – 4.25%" and top["expectations"]["value"] == "hold 80%"
+
+
+@pytest.mark.parametrize("headers", [{"Content-Type": "text/plain"}, {}])
+def test_server_rejects_posts_another_website_could_send_silently(db, config, headers):
+    client = TestClient(create_app(db, config))
+    reply = client.post("/api/manual", content='{"values": {"weekly_note": "x"}}', headers=headers)
+    assert reply.status_code == 422 and db.latest_manual() == {}

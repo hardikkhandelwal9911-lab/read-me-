@@ -55,6 +55,42 @@ def load_all(db, config: dict, now: datetime) -> dict:
     return get
 
 
+def typed_card(entries: dict, identifier: str, label: str, tip: str, keys: list) -> dict:
+    """A card for figures you typed in. keys: (manual field, short name, suffix)."""
+    parts, dates, saved, old = [], [], [], False
+    for key, name, suffix in keys:
+        entry = entries[key]
+        if entry["value"] is not None:
+            parts.append(f"{name} {entry['value']}{suffix}".strip())
+            dates.append(entry["as_of"])
+            saved.append(entry["entered_at"])
+            old = old or entry["old"]
+    return {"id": identifier, "label": label, "tip": tip, "note": "", "source": "Typed by you",
+            "available": bool(parts), "value": " · ".join(parts) or "not entered",
+            "data_time": min(dates, default=None), "fetched_at": max(saved, default=None),
+            "stale": "typed more than 7 days ago" if old else None, "changes": [], "spark": [], "long": True}
+
+
+def fed_range(get) -> dict:
+    top, bottom = get("DFEDTARU", "fred"), get("DFEDTARL", "fred")
+    item = card("fed-range", "Fed target range", "The interest rate range the US central bank has set.", top,
+                horizons=(), source_name="FRED")
+    if top.points and bottom.points:
+        item["value"] = f"{bottom.value:.2f} – {top.value:.2f}%"
+        item["stale"] = top.stale or bottom.stale
+    else:
+        item.update(available=False, value="unavailable")
+    return item
+
+
+def policy(get, entries: dict) -> list:
+    return [fed_range(get), typed_card(
+        entries, "expectations", "Rate expectations",
+        "What markets expect from the Fed (FedWatch), the ECB and the Bank of Japan. Typed in by you each week.",
+        [("fed_hike", "Fed hike", "%"), ("fed_hold", "hold", "%"), ("fed_cut", "cut", "%"),
+         ("ecb_expectation", "ECB:", ""), ("boj_expectation", "BoJ:", "")])]
+
+
 def drivers(get) -> list:
     out = []
     for name, label, source, effect, tip in DRIVERS:
@@ -146,14 +182,17 @@ def weekly_claims(get) -> dict:
     return item
 
 
-def early_signals(get) -> list:
+def early_signals(get, entries: dict) -> list:
     ppi = monthly_card(get, "PPIFIS", "Producer prices (PPI)", "Prices producers charge. Often leads consumer "
                        "inflation. Hotter than expected usually hurts gold.", "inflation")
     oil = card("oil-early", "Oil (WTI)", "A fast clue to where headline inflation is heading.",
                get("CL=F", "yahoo"), source_name=SOURCE_NAMES["yahoo"], horizons=(5, 20))
     copper = card("copper-early", "Copper", "A fast clue to industrial demand and growth.",
                   get("HG=F", "yahoo"), decimals=3, source_name=SOURCE_NAMES["yahoo"], horizons=(5, 20))
-    return [weekly_claims(get), ppi, oil, copper]
+    pmi = typed_card(entries, "pmi", "PMI survey", "Business survey. Above 50 means growth (new orders) or rising "
+                     "costs (prices paid). It tends to turn before official data.",
+                     [("pmi_new_orders", "New orders", ""), ("pmi_prices_paid", "Prices paid", "")])
+    return [weekly_claims(get), ppi, pmi, oil, copper]
 
 
 def lagging(get) -> list:
@@ -180,6 +219,8 @@ def flows(get) -> list:
 def build(db, config: dict, now: datetime) -> dict:
     get = load_all(db, config, now)
     verdict = analysis_panels.verdict_panel(get, db, config, now)
+    typed = manual.panel(db, config, now)
+    entries = {field["key"]: field for field in typed}
     return {
         "generated_at": iso(now),
         "status": {"session": session(now), "health": health(db),
@@ -193,13 +234,14 @@ def build(db, config: dict, now: datetime) -> dict:
         "calendar": analysis_panels.calendar_events(db, config, now),
         "headlines": {"items": db.headlines(40),
                       "fetched_at": (db.statuses().get("headlines") or {}).get("last_success")},
-        "manual": manual.panel(db, config, now),
+        "manual": typed,
+        "history": [{k: row[k] for k in ("day", "total", "bias", "incomplete", "gold")} for row in db.score_history()],
         "correlations": analysis_panels.correlations(get, config),
         "regime": analysis_panels.regime(get, config, verdict),
-        "drivers": drivers(get),
+        "drivers": drivers(get) + policy(get, entries),
         "cross": cross_asset(get),
         "stress": stress(get),
-        "early": early_signals(get),
+        "early": early_signals(get, entries),
         "lagging": lagging(get),
     }
 

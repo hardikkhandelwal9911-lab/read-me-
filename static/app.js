@@ -9,7 +9,7 @@ function el(tag, attributes = {}, ...children) {
   for (const [key, value] of Object.entries(attributes)) {
     if (value !== null && value !== undefined && value !== false) node.setAttribute(key, value);
   }
-  for (const child of children.flat()) {
+  for (const child of children.flat(Infinity)) {
     if (child !== null && child !== undefined && child !== false) node.append(child);
   }
   return node;
@@ -24,6 +24,9 @@ function dataTime(text) {
   if (text.includes("T")) return timeIST(text) + " IST";
   return /^\d{4}-\d{2}-\d{2}$/.test(text) ? dateOnly(text) : text;
 }
+
+const origins = (list) => (list || []).filter((o) => o.data_time).map((o) =>
+  `${o.source} · data ${dataTime(o.data_time)} · fetched ${o.fetched_at ? timeIST(o.fetched_at) : "-"}`).join(" | ");
 
 const tip = (text) => el("button", { type: "button", class: "tip", "data-tip": text, "aria-label": "Explain: " + text }, "ⓘ");
 const tone = (effect) => (effect > 0 ? "good" : effect < 0 ? "bad" : "flat");
@@ -53,7 +56,7 @@ function metricCard(m) {
   const main = m.changes[1] || m.changes[0];
   return el("article", { class: "card" + (m.stale ? " stale" : "") },
     el("h3", {}, m.label, tip(m.tip), m.stale && badge("STALE")),
-    el("div", { class: "value" }, m.value),
+    el("div", { class: m.long ? "value long" : "value" }, m.value),
     el("div", { class: "changes" }, m.changes.map((c) =>
       el("span", { class: tone(c.effect) }, `${c.label} ${c.text === "unavailable" ? "" : arrow(c.direction) + " "}${c.text}`))),
     main && main.text !== "unavailable" && el("div", { class: "meaning " + tone(main.effect) }, `${main.label}: ${m.id === "GC=F" ? goldMove(main.direction) : meaning(main.effect)}`),
@@ -90,7 +93,8 @@ function verdictSection(v) {
     v.incomplete && el("div", { class: "note" }, "Missing fresh data for: " + v.missing.join(", ") + ". Missing factors count as nothing."),
     v.calendar_problem && el("div", { class: "note" }, `Cannot check for upcoming events: ${v.calendar_problem}.`),
     table(["Factor", "Points", "Reason"], v.factors.map((f) => [f.name,
-      el("span", { class: tone(f.score || 0) }, `${f.score === null ? "" : arrow(f.score) + " "}${score(f.score)}`), f.reason])),
+      el("span", { class: tone(f.score || 0) }, `${f.score === null ? "" : arrow(f.score) + " "}${score(f.score)}`),
+      el("div", {}, f.reason, el("div", { class: "meta" }, origins(f.origins)))])),
     el("h3", {}, "What would change the verdict"),
     el("ul", { class: "plain" }, v.flips.map((line) => el("li", {}, line))),
     el("div", { class: "warning" }, "This score is an untested heuristic. It is analysis only, not advice or a trade signal.")));
@@ -99,7 +103,8 @@ function verdictSection(v) {
 function changedSection(c) {
   return section("What changed since yesterday", "Latest reading against the one before, only for moves bigger than usual.",
     el("div", { class: "card" }, c.note && el("p", {}, c.note),
-      el("ul", { class: "plain" }, c.lines.map((l) => el("li", { class: tone(l.effect) }, `${l.effect > 0 ? "▲ " : l.effect < 0 ? "▼ " : "■ "}${l.text}`)))));
+      el("ul", { class: "plain" }, c.lines.map((l) => el("li", { class: tone(l.effect) }, `${l.effect > 0 ? "▲ " : l.effect < 0 ? "▼ " : "■ "}${l.text}`,
+        l.origins && el("div", { class: "meta" }, origins(l.origins)))))));
 }
 
 function correlationSection(list) {
@@ -109,7 +114,7 @@ function correlationSection(list) {
       c.values.map((v) => el("div", { class: "value" }, v.value === null ? "unavailable" : v.value.toFixed(2),
         el("span", { class: "note" }, ` ${v.window}-day`))),
       c.flip && el("div", { class: "warning" }, "Sign flip: the short and long correlations disagree. The usual link is unreliable right now."),
-      el("div", { class: "meta" }, c.source + " · completed days only")))));
+      el("div", { class: "meta" }, origins(c.origins) + " · correlation uses completed days only")))));
 }
 
 function regimeSection(r) {
@@ -215,6 +220,38 @@ function manualSection(fields) {
     el("div", { class: "card" }, form));
 }
 
+function historySection(rows) {
+  const explanation = "One saved score per day next to the gold futures price. The app only records days on which it ran; nothing is back-filled.";
+  if (!rows.length) return section("History", explanation, el("p", {}, "No days saved yet."));
+  return section("History", explanation, el("div", { class: "card" },
+    el("h3", {}, "Gold futures"), el("div", { class: "chart-box" }, el("canvas", { id: "gold-chart", role: "img", "aria-label": "Gold price on each saved day" })),
+    el("h3", {}, "Daily score (-5 to +5). Paler bars are incomplete days."),
+    el("div", { class: "chart-box" }, el("canvas", { id: "score-chart", role: "img", "aria-label": "Score on each saved day" })),
+    el("details", {}, el("summary", {}, "Show as a table"),
+      table(["Day", "Score", "Verdict", "Gold"], [...rows].reverse().map((r) => [dateOnly(r.day), score(r.total),
+        r.bias + (r.incomplete ? " (incomplete)" : ""), r.gold === null ? "-" : r.gold.toFixed(1)])))));
+}
+
+const charts = [];
+window.afterRender = (d) => {
+  charts.splice(0).forEach((chart) => chart.destroy());
+  if (!d.history.length || !window.Chart) return;
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const axis = (extra = {}) => ({ grid: { color: css("--line") }, ticks: { color: css("--soft") }, ...extra });
+  const labels = d.history.map((r) => dateOnly(r.day));
+  const options = (y) => ({ responsive: true, maintainAspectRatio: false, animation: false,
+    interaction: { mode: "index", intersect: false }, plugins: { legend: { display: false } },
+    scales: { x: axis({ offset: true, ticks: { color: css("--soft"), maxTicksLimit: 8 } }), y } });
+  charts.push(new Chart($("#gold-chart"), { type: "line",
+    data: { labels, datasets: [{ label: "Gold", data: d.history.map((r) => r.gold), borderColor: css("--series"),
+      backgroundColor: css("--series"), borderWidth: 2, pointRadius: d.history.length < 30 ? 4 : 0 }] },
+    options: options(axis()) }));
+  charts.push(new Chart($("#score-chart"), { type: "bar",
+    data: { labels, datasets: [{ label: "Score", data: d.history.map((r) => r.total), maxBarThickness: 24, borderRadius: 4,
+      backgroundColor: d.history.map((r) => (r.total > 0 ? "#0aac23" : "#dc3c3d") + (r.incomplete ? "66" : "")) }] },
+    options: options(axis({ min: -5, max: 5 })) }));
+};
+
 // Screen sections, top to bottom. Each returns a node or nothing.
 const SECTIONS = {
   verdict: (d) => verdictSection(d.verdict),
@@ -224,6 +261,7 @@ const SECTIONS = {
   calendar: (d) => calendarSection(d.calendar),
   headlines: (d) => headlineSection(d.headlines),
   manual: (d) => manualSection(d.manual),
+  history: (d) => historySection(d.history),
   correlations: (d) => correlationSection(d.correlations),
   regime: (d) => regimeSection(d.regime),
   drivers: (d) => cards("Core drivers", "The four things that most often move gold.", d.drivers),

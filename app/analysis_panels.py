@@ -21,12 +21,16 @@ def calendar_problem(db, config: dict, now: datetime) -> str | None:
     return "calendar is stale" if hours > config["staleness"]["fetch_hours"]["calendar"] else None
 
 
+def origin(source: str, series: Series) -> dict:
+    return {"source": source, "data_time": series.data_time, "fetched_at": series.fetched_at}
+
+
 def build_factors(get, db, config: dict, now: datetime) -> list[dict]:
     rules = config["scoring"]
     factors = []
 
-    def add(name, score, reason, up, down):
-        factors.append({"name": name, "score": score, "reason": reason, "up": up, "down": down})
+    def add(name, score, reason, up, down, origins):
+        factors.append({"name": name, "score": score, "reason": reason, "up": up, "down": down, "origins": origins})
 
     for name, series_id, threshold in (("Real yield", "DFII10", rules["real_yield_bp"]),
                                        ("US 2-year yield", "DGS2", rules["us2y_bp"])):
@@ -35,7 +39,8 @@ def build_factors(get, db, config: dict, now: datetime) -> list[dict]:
         reason = (f"No fresh data ({series.stale or 'unavailable'})." if move is None
                   else f"{move:+.0f} bp over 5 days to {series.value:.2f}% (limit ±{threshold} bp).")
         add(name, scoring.score_yield(move, threshold), reason,
-            f"a 5-day fall of more than {threshold} bp", f"a 5-day rise of more than {threshold} bp")
+            f"a 5-day fall of more than {threshold} bp", f"a 5-day rise of more than {threshold} bp",
+            [origin("FRED", series)])
 
     dxy = get("DX-Y.NYB", "yahoo")
     move = analytics.change(dxy.points, 5) if dxy.fresh else None
@@ -43,7 +48,7 @@ def build_factors(get, db, config: dict, now: datetime) -> list[dict]:
     add("Dollar index", scoring.score_dxy(move, limit),
         f"No fresh data ({dxy.stale or 'unavailable'})." if move is None
         else f"{move:+.2f}% over 5 days to {dxy.value:.2f} (limit ±{limit}%).",
-        f"DXY down more than {limit}% over 5 days", f"DXY up more than {limit}% over 5 days")
+        f"DXY down more than {limit}% over 5 days", f"DXY up more than {limit}% over 5 days", [origin("Yahoo", dxy)])
 
     today = now.astimezone(IST).date()
     entry = db.latest_manual().get("data_surprise")
@@ -56,7 +61,8 @@ def build_factors(get, db, config: dict, now: datetime) -> list[dict]:
         reason = f"'{value}' dated {entered:%d %b} is older than {rules['surprise_expires_days']} days. Enter a new one."
     else:
         reason = f"You marked the latest data '{value}' on {entered:%d %b}."
-    add("Data surprise", score, reason, "a Soft (weaker than expected) data release", "a Hot data release")
+    add("Data surprise", score, reason, "a Soft (weaker than expected) data release", "a Hot data release",
+        [{"source": "Typed by you", "data_time": entry["as_of"], "fetched_at": entry["entered_at"]}] if entry else [])
 
     cot, gld = get("COT:088691", "cftc"), get("GLD", "yahoo")
     rank = analytics.percentile([v for _, v in cot.points]) if cot.fresh else None
@@ -72,7 +78,8 @@ def build_factors(get, db, config: dict, now: datetime) -> list[dict]:
     else:
         reason = f"Positioning percentile {rank:.0f}; GLD {gld_move:+.1f}% over 20 days."
     add("Flows and positioning", scoring.score_flows(rank, gld_move, rules), reason,
-        f"percentile under {light} with GLD up over 20 days", f"percentile over {crowded}, or GLD below {weak}% over 20 days")
+        f"percentile under {light} with GLD up over 20 days", f"percentile over {crowded}, or GLD below {weak}% over 20 days",
+        [origin("CFTC", cot), origin("Yahoo", gld)])
     return factors
 
 
@@ -134,7 +141,7 @@ def what_changed(get, db, verdict: dict, now: datetime) -> dict:
             text += " Usually good for gold." if impact > 0 else " Usually bad for gold."
         if size >= 2:
             text += " This is an unusually large move."
-        found.append((size, {"text": text, "effect": impact}))
+        found.append((size, {"text": text, "effect": impact, "origins": [origin("FRED" if source == "fred" else "Yahoo", series)]}))
     lines = [item for _, item in sorted(found, key=lambda pair: -pair[0])[:6]]
 
     today = now.astimezone(IST).date()
@@ -169,7 +176,7 @@ def correlations(get, config: dict) -> list:
             "values": [{"window": w, "value": None if v is None else round(v, 2)} for w, v in zip(windows, values)],
             "flip": analytics.sign_flip(values[0], values[-1], config["correlation"]["flip_min"]),
             "stale": gold.stale or other.stale,
-            "source": "Yahoo gold futures and " + ("Yahoo" if source == "yahoo" else "FRED"),
+            "origins": [origin("Yahoo gold", gold), origin("Yahoo" if source == "yahoo" else "FRED", other)],
         })
     return out
 
